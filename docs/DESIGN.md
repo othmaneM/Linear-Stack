@@ -1,41 +1,65 @@
-# Levers — design
+# Levers: design
 
-A personal accountability app built on Dan Koe's *"How to fix your entire life in 1 day"*.
-It does one job: **every day, the things that matter most get done before anything else.**
+A personal accountability app built on Dan Koe's *"How to fix your entire life in 1 day"* and personalized around one philosophy:
 
-## The thread, as a system
+> **Cumulative progress, personal alignment, sustainable discipline.** Not maximizing daily output.
 
-The article treats life like a game. Each piece becomes part of the app:
+Long-term goals, in priority order (editable): 💸 financial freedom · 🌍 location independence · 💪 physical fitness · 📚 intellectual development · 🌱 emotional maturity · ☀️ enjoying life now.
 
-| Game piece | Article term | In the app |
-|---|---|---|
-| What's at stake | **Anti-vision**: the life you refuse to live | Shown every morning in red and again at the bottom of Today. It's the reason not to skip. |
-| How you win | **Vision**: the life you're building | Shown every morning in green |
-| Who you are | **Identity** ("I am the type of person who…") | Compass, shown in the morning |
-| The mission | **1-year goal** | Compass, with a progress header |
-| The boss fight | **1-month project** with milestones and a deadline | Compass and Progress, with a days-left counter |
-| The quests | **Daily levers** | The Today checklist: your six pillars |
-| The rules | **Constraints** | A daily checklist of the rules you kept |
+## The thread's framework (kept)
 
-The daily rhythm follows the article's protocol:
+| Thread | In the app |
+|---|---|
+| Anti-vision (the stakes) and vision (how you win) | Compass. Also under "Direction & rules" on Today. |
+| Identity | Shown under the greeting every day |
+| 1-year goal (the mission) | Compass |
+| 1-month project (the boss fight) | The **current project**. Only one at a time. |
+| Daily levers (the quests) | The **daily check-in** |
+| Constraints (the rules) | "Direction & rules" on Today |
+| Interrupting autopilot | "Autopilot check" on Today (optional calendar nudges) |
+| The guided reset day | "Set your direction" wizard |
 
-1. **Morning lock-in.** Read the anti-vision and vision, pick **the one thing** (the lever that matters most today), write what a win looks like and what you'll be tempted to avoid.
-2. **Interrupts.** Questions during the day that break autopilot ("What am I avoiding right now?"). Calendar alarms (.ics) put them on your phone at set times.
-3. **Evening synthesis.** Rate the day, name what you avoided and where the old identity won, take one lesson, and choose tomorrow's one thing.
-4. **Weekly review** (Progress tab). The app works out your **most neglected pillar** for you and asks what changes this week.
+## Daily (under 2 minutes)
 
-## How the app makes the important things come first
+1. **Energy:** Rest / Low / Normal / High. Each check-in item is *expected* from a given energy level:
+   - **Low** expects 3: built my future (30 min), did it anyway, moved my body
+   - **Normal** expects 6: adds produced > consumed, moved the project, time outside
+   - **High** expects all 8: adds a good moment, gift to tomorrow
 
-* **Your six pillars are the daily levers:** Side hustle 🚀, Money work 💰 (polish what pays), Career craft 🎯, Train 🏋️, Live healthy 🥗, Social 🤝.
-* **Each lever has a minimum and a full version.** Tap once for the minimum, twice for the full version. A minimum still counts, so a bad day isn't a zero day.
-* **Each lever has a weight:** Critical ×3, Grow ×2 or Maintain ×1. Money work and side hustle start as Critical. The day score is weighted by these, and **the one thing counts double**.
-* **Winning the day** means the one thing is fully done **and** the day score is at least 60%. The streak counts days won, not boxes ticked.
-* **Neglect detection.** The app tracks which pillar you've skipped most over the last 7 days and suggests it as tomorrow's one thing, so social and health can't quietly drop off.
-* **Accountability:** share a one-line daily report (Web Share or clipboard) with a friend or partner, and keep a log of what you avoided so patterns become visible.
+   Hitting the expectation makes the day **count**, and a Low day counts fully. Rest days are planned recovery and never count against you. Items above today's level show as optional "bonus" tiles.
+2. **Tap the tiles that are true.** Each tile serves one goal.
+3. **Output:** what will I produce today? Plus one-tap counters for +30 min of focus, +1 deliverable shipped, and +1 hard thing done.
+4. **Evening (optional, brief):**
+   - one rotating question covering intellectual procrastination, execution, perfectionism, emotional avoidance, values, gratitude and presence
+   - patterns noticed today
+   - tomorrow's first output, which carries over to tomorrow's "What will I produce today?"
+
+## Never punitive
+
+- **No streaks to break.** Consistency is a *rolling 7-day* count of days that counted, and rest days are excluded.
+- **Lifetime counters only grow:** focused hours, deliverables, active days, hard things done, projects completed. Each has a quiet milestone bar.
+- **The foundation wall:** every active day lays a brick, permanently. Green = counted, grey = showed up, blue = rest, gold = shipped something.
+- **Anti-patterns are noticed, not scored:** overthinking, novelty chasing, excessive research, perfectionism, overplanning, all-or-nothing. They feed the weekly review and nothing else.
+
+## Weekly review (Progress tab, generated automatically)
+
+- What you actually accomplished: hours, deliverables (by name), hard things, checks
+- Consistency
+- Most common obstacles (top patterns)
+- Alignment: days each goal got attention, with a flag if a top-3 priority is drifting
+- **One recommended adjustment**, chosen by rules in this order: expectations too high → your top pattern's antidote → nothing shipped → a drifting priority → keep going
+- Your own notes
+
+## Idea parking lot (Ideas tab)
+
+Capture ideas without starting them. You can only promote an idea to *the* project when there is no active project, so "Mark project complete" comes first. Ideas older than 7 days ask "still exciting?". Letting go of an idea is counted as focus.
+
+## Design rules
+
+- Calm, dark, mature look. Rewards are visual and quiet: the ring fills and glows, tiles pop, bricks drop in, milestones get a single line. No confetti, guilt or fluff. Animations respect reduced-motion settings.
+- Two calendar nudges a day by default (morning and evening). Autopilot nudges are opt-in.
+- Everything is customizable: goals and their order, check-in items with their goal and energy level, patterns, rules.
 
 ## Tech
 
-* A static PWA: `index.html`, `app.js`, `styles.css`, a manifest and a service worker. No build step, no server, no account.
-* Data stays on the device (`localStorage`). You can export and import a JSON backup from Compass → Data.
-* Works offline once installed. Install it from Safari (Share → Add to Home Screen) or Chrome (⋮ → Install app).
-* Reminders come from a generated `.ics` calendar file with daily alarms. This works on iOS and Android without a push server.
+A static PWA (`index.html`, `app.js`, `styles.css`, manifest, service worker) with no build step and no server. Data lives on the device in `localStorage`. v1 data migrates automatically. Use Compass → Data to export or import a JSON backup.
