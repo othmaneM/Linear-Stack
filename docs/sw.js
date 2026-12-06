@@ -14,11 +14,14 @@ self.addEventListener('fetch', e => {
     .catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html'))));
 });
 
+// Only Levers' own windows (other pages on the same github.io origin are not the app).
+const appWindows = () => self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => cs.filter(c => c.url.startsWith(self.registration.scope)));
+
 // Inner Voice: a tap or an action button opens (or focuses) the app and hands it the response.
 self.addEventListener('notificationclick', e => {
   const d = e.notification.data || {}, act = e.action || ''; e.notification.close();
   if (d.test || d.idle) return;
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
+  e.waitUntil(appWindows().then(cs => {
     const c = cs[0];
     if (c) { c.postMessage({ type: 'iv', id: d.id, act }); return c.focus(); }
     return self.clients.openWindow(`./?iv=${encodeURIComponent(d.id || '')}${act ? '&act=' + act : ''}`);
@@ -26,14 +29,18 @@ self.addEventListener('notificationclick', e => {
 });
 self.addEventListener('notificationclose', e => {
   const d = e.notification.data || {}; if (!d.id) return;
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => cs.forEach(c => c.postMessage({ type: 'iv', id: d.id, act: 'close' }))));
+  e.waitUntil(appWindows().then(async cs => {
+    if (cs.length) return cs.forEach(c => c.postMessage({ type: 'iv', id: d.id, act: 'close' }));
+    const out = (await idb.get('iv-outbox').catch(() => null)) || []; // app closed: the dismissal waits in the outbox
+    out.push({ id: uid(), close: d.id, t: Date.now() }); await idb.set('iv-outbox', out.slice(-200));
+  }));
 });
 
 // Background push: the server only says "now". The line is chosen here from the state the app mirrored to IndexedDB.
 // Chromium lets a visible page stand in for the notification; Safari revokes push after notification-less pushes, so it always gets one.
 const VISIBLE_EXEMPT = /Chrome\/|Chromium\//.test(navigator.userAgent) && !/iPhone|iPad|iPod/.test(navigator.userAgent);
 self.addEventListener('push', e => e.waitUntil((async () => {
-  const cs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const cs = await appWindows();
   const visible = cs.find(c => c.visibilityState === 'visible');
   if (visible && VISIBLE_EXEMPT) { visible.postMessage({ type: 'iv-tick' }); return; } // the open app shows it as a card
   let entry = null;

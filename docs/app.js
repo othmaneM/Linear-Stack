@@ -493,7 +493,7 @@ const A = {
   ics() { download('levers-reminders.ics', buildICS(), 'text/calendar'); toast('Open the file to add it to your calendar'); },
   export() { download(`levers-backup-${dkey()}.json`, JSON.stringify(S, null, 2), 'application/json'); },
   import() { $('#imp').click(); },
-  wipe() { if (confirm('Erase everything on this device? This cannot be undone.')) { localStorage.removeItem(KEY); ivPushDisconnect().catch(() => {}); S = fresh(); save(); mirrorNow(); render(); } },
+  wipe() { if (confirm('Erase everything on this device? This cannot be undone.')) { localStorage.removeItem(KEY); ivPushDisconnect().catch(() => {}); S = fresh(); save(); idb.set('iv-outbox', []).catch(() => {}); mirrorNow(); render(); } },
 };
 
 Object.assign(A, IV_ACTIONS);
@@ -545,13 +545,13 @@ document.addEventListener('toggle', e => { const g = e.target.dataset && e.targe
 setInterval(() => {
   if (lastDay && dkey() !== lastDay && !document.activeElement?.dataset?.bind && $('#modal').hidden && !rec) return render(); // the day rolled over while open
   document.querySelectorAll('.countdown').forEach(c => { c.textContent = untilMidnight(); });
-  ivTick();
+  ivMergeOutbox().then(merged => { if (merged && tab === 'today' && !document.activeElement?.dataset?.bind) render(); ivTick(); }); // what the worker already sent counts first
 }, 30000);
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (tab === 'today') render(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.activeElement?.dataset?.bind && $('#modal').hidden) render(); if (!document.hidden) ivTick(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.activeElement?.dataset?.bind && $('#modal').hidden) render(); if (!document.hidden) ivMergeOutbox().then(merged => { if (merged) render(); ivTick(); }); else mirrorNow(); });
+addEventListener('pagehide', () => mirrorNow()); // the worker may run next: give it the latest state
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 save(); // persist any v1 → v2 migration
-ivBoot();
+ivBoot(); // merges the worker's outbox, then ticks
 render();
-ivTick();

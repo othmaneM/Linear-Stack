@@ -224,8 +224,9 @@ function ivDue(now = new Date(), opt = {}) {
   const k = dkey(now), m = nowMin(now), plan = ivPlan(k), ctx = ivContext(ivFacts(now))[0], today = ivToday(now);
   const cur = s.log.find(e => e.i === s.cur), quiet = inQuiet(m, c), busy = !opt.push && !!(cur && !cur.o && now - cur.t < 45 * 6e4), held = quiet || busy || ivSuppressed(ctx, today);
   let via = null;
-  if (s.snooze && +now >= s.snooze && !quiet) { s.snooze = 0; if (!held) via = 'snooze'; }
-  const due = plan.slots.map((at, i) => ({ at, i })).filter(x => x.at <= m - (opt.grace || 0) && !plan.done.includes(x.i));
+  const ahead = opt.push ? 1 : 0; // minutes
+  if (s.snooze && +now + ahead * 6e4 >= s.snooze && !quiet) { s.snooze = 0; if (!held) via = 'snooze'; }
+  const due = plan.slots.map((at, i) => ({ at, i })).filter(x => x.at <= m + ahead - (opt.grace || 0) && !plan.done.includes(x.i));
   if (due.length) {
     due.forEach(x => plan.done.push(x.i));
     const latest = due.at(-1); // slots missed while nothing was running are skipped, not stacked
@@ -269,7 +270,7 @@ function ivTick(now = new Date(), fromPush = false) {
   clearTimeout(ivTimer);
   if (!c.on || !(+c.perDay)) return;
   // In the background with push connected, the service worker delivers; the page would only double it.
-  if (document.hidden && ivPushOn()) return;
+  if (document.hidden && ivPushOn() && !iv().push.err) return; // the push server has it (unless the last sync failed)
   // With push on, the server's knock goes first; the page's own timer only steps in 3 minutes later if it never came.
   const via = ivDue(now, { grace: ivPushOn() && !fromPush ? 3 : 0 }); save();
   if (via) ivDeliver(via, now);
@@ -289,7 +290,11 @@ function ivUpcoming(now = new Date(), days = 3) {
   if (ctx === 'rest_day' || ctx === 'done') left = Math.min(left, 1);
   plan.slots.forEach((at, i) => { if (at > m && !plan.done.includes(i) && left-- > 0) out.push(ivAt(k0, at)); });
   for (let dd = 1; dd <= days; dd++) { const k = addDays(k0, dd); ivSlots(k, c).forEach(at => out.push(ivAt(k, at))); }
-  if (s.snooze && s.snooze > +now) out.push(s.snooze);
+  if (s.snooze && s.snooze > +now) { // ivDue holds a snooze through quiet hours, so knock when they end
+    const sd = new Date(s.snooze), sm = nowMin(sd), qe = toMin(c.quietTo);
+    let at = s.snooze; if (inQuiet(sm, c) && qe != null) { const e = new Date(sd); e.setHours(0, qe, 0, 0); if (+e <= s.snooze) e.setDate(e.getDate() + 1); at = +e; }
+    if (!(dkey(new Date(at)) === k0 && ivSuppressed(ctx, today))) out.push(at);
+  }
   return [...new Set(out)].sort((a, b) => a - b).slice(0, 40);
 }
 const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -344,17 +349,19 @@ async function ivPushDisconnect() {
 function ivApplyOutbox(out) {
   const s = iv(); let last = null;
   for (const r of out || []) {
-    const plan = ivPlan(r.k); (r.done || []).forEach(i => { if (!plan.done.includes(i)) plan.done.push(i); });
-    if ('snooze' in r) s.snooze = r.snooze;
+    if (r.k) { const plan = ivPlan(r.k); (r.done || []).forEach(i => { if (!plan.done.includes(i)) plan.done.push(i); }); }
+    if (r.snz && s.snooze === r.snz[0]) s.snooze = r.snz[1]; // only if the app hasn't set a newer snooze since
+    if (r.close) { const e = s.log.find(x => x.i === r.close); if (e && !e.o) { e.o = 'dismiss'; e.ot = r.t || Date.now(); } if (s.cur === r.close) s.cur = null; }
     if (r.entry && !s.log.some(e => e.i === r.entry.i)) { s.log.push(r.entry); last = r.entry; }
   }
-  if (last && !last.o && Date.now() - last.t < 3 * 36e5) s.cur = last.i;
+  const held = s.log.find(e => e.i === s.cur);
+  if (last && !last.o && Date.now() - last.t < 3 * 36e5 && !(held && !held.o && held.t > last.t)) s.cur = last.i;
   return !!(out && out.length);
 }
 async function ivMergeOutbox() {
   let out; try { out = await idb.get('iv-outbox'); } catch (e) { return false; }
   if (!out || !out.length) return false;
-  ivApplyOutbox(out); save();
+  ivApplyOutbox(out); save(); await mirrorNow(); // the worker must see the merged state before the records go
   const ids = new Set(out.map(r => r.id)); // remove only what was merged, in case the worker appended meanwhile
   try { const now = (await idb.get('iv-outbox')) || []; await idb.set('iv-outbox', now.filter(r => !ids.has(r.id))); } catch (e) { /* retried next time */ }
   return true;
@@ -369,8 +376,9 @@ async function ivWorkerState() {
 }
 async function ivOnPush(now = new Date()) {
   const out = await ivWorkerState(); if (!out) return null;
+  const snz0 = iv().snooze;
   const via = ivDue(now, { push: true }), e = via ? ivMakeEntry(via, now) : null, k = dkey(now);
-  out.push({ id: uid(), k, done: ivPlan(k).done.slice(), snooze: iv().snooze, entry: e });
+  out.push({ id: uid(), k, done: ivPlan(k).done.slice(), entry: e, ...(iv().snooze !== snz0 ? { snz: [snz0, iv().snooze] } : {}) });
   await idb.set('iv-outbox', out.slice(-200));
   return e;
 }
@@ -396,7 +404,7 @@ function ivDo(id, act) {
   }
   if (act === 'log') { ivResolve(e.i, 'log'); iv().awaitLog = Date.now(); tab = 'today'; render(); A.goto({ dataset: { id: d.energy ? 'checkin' : 'energy' } }); return; }
   if (act === 'start') { ivResolve(e.i, 'start'); ivSessionStart(e.i); return; }
-  if (act === 'snooze') { ivResolve(e.i, 'snooze'); iv().snooze = Date.now() + 30 * 6e4; save(); ivTick(); ivRefresh(); toast('Back in 30 minutes.'); return; }
+  if (act === 'snooze') { ivResolve(e.i, 'snooze'); iv().snooze = Math.ceil((Date.now() + 30 * 6e4) / 6e4) * 6e4; save(); ivTick(); ivRefresh(); toast('Back in 30 minutes.'); return; }
   if (act === 'rest') { ivResolve(e.i, 'rest'); if (d.energy !== 'rest') { d.energy = 'rest'; save(); } tab = 'today'; rerender(); toast('Rest day. Recovery is part of the plan.'); return; }
   if (act === 'nr') { ivResolve(e.i, 'nr'); ivRefresh(); toast('Noted. Fewer like that.'); return; }
   if (act === 'dismiss') { ivResolve(e.i, 'dismiss'); ivRefresh(); }
@@ -563,7 +571,8 @@ const IV_ACTIONS = {
   },
   async 'iv-push-on'(b) {
     const url = ($('#iv-push-url') || {}).value || IV_PUSH_URL; b.disabled = true; b.textContent = 'Connecting…';
-    try { await ivPushConnect(url); toast('Background notifications on.'); } catch (err) { iv().push = { ...(iv().push || {}), url, endpoint: iv().push?.endpoint || '', err: err.message || String(err) }; save(); }
+    try { await ivPushConnect(url); toast('Background notifications on.'); }
+    catch (err) { const msg = err.message || String(err); await ivPushDisconnect().catch(() => {}); iv().push = { url, err: msg }; save(); } // half-connected is worse than off: the app keeps delivering itself
     render();
   },
   async 'iv-push-off'() { await ivPushDisconnect(); render(); toast('Background notifications off.'); },
