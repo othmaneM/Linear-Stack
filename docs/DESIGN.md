@@ -63,3 +63,11 @@ Capture ideas without starting them. You can only promote an idea to *the* proje
 ## Tech
 
 A static PWA (`index.html`, `app.js`, `styles.css`, manifest, service worker) with no build step and no server. Data lives on the device in `localStorage`. v1 data migrates automatically. Use Compass → Data to export or import a JSON backup.
+
+## Inner Voice (v4)
+Short nudges in the voice of a drier, more disciplined you. Files: `voice-lib.js` (134 tagged lines), `voice.js` (engine), hooks in `app.js`, notification handlers in `sw.js`. State lives in `S.iv` (settings `cfg`, daily `plan`, delivery `log`, `session`).
+- **Context** from real data: rest_day, low_energy, done, missed_days (2+ empty days), not_logged (focus/shipped logged but tile unticked, or late with nothing logged on a usually-active streak), in_progress, not_started.
+- **Safety**: rest/low days use only permission, truism, pattern_interrupt (primary and secondary), intensity ≤1. Missed days: restart patterns only, roast capped at 1. Done: no pressure (no double bind / embedded command), one acknowledgment at most. Roast setting 0–3 caps intensity everywhere.
+- **Selection**: personality share × bandit weight per personality and per pattern ((wins+1)/(n+2), floor 0.4, cap 2) × 1.8 boost when the pattern fits the state. No same primary pattern twice in a row, max twice a day per pattern, no repeat within 14 days. Variables only render from real values, else the fallback line, else the line is skipped. Open loops only fire when their insight exists.
+- **Delivery**: up to 4 per day, a seeded random minute inside equal windows of the waking day, slid out of quiet hours. Delivered as a card on Today; as a system notification (with Start 10 min / Already did it) when the page is backgrounded and permission is granted. Missed slots are skipped, not stacked. Calendar fallback: 14 days of data-free lines as .ics alerts, deep-linking back via `?ivm=`.
+- **Measurement**: positive = Start / Already did it / Log it (or ticking a tile) within 60 minutes; Not this one and dismissals count against. Stats under Compass → Inner voice.

@@ -169,7 +169,7 @@ function patternCounts(end = dkey(), n = 7) {
 const weekKey = (k = dkey()) => { const d = parse(k); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); return dkey(d); };
 function root(p) {
   const [ns, path] = p.split(':');
-  const base = { d: () => day(), c: () => S.compass, r: () => S.reset.answers, G: () => S.goals, K: () => S.checks, P: () => S.patterns, R: () => S.reminders, S: () => S,
+  const base = { d: () => day(), c: () => S.compass, r: () => S.reset.answers, G: () => S.goals, K: () => S.checks, P: () => S.patterns, R: () => S.reminders, S: () => S, I: () => iv().cfg,
     w: () => (S.weeks[weekKey()] ||= { why: '', change: '' }) }[ns]();
   return [base, path.split('.')];
 }
@@ -203,7 +203,7 @@ function vToday() {
   if (!S.onboarded) out += `<div class="card hero"><h2>Set your direction first</h2>
     <p class="muted">20–40 honest minutes: what you're moving away from, what you're building, and your one current project.</p>
     <button class="btn" data-a="reset">Begin →</button><button class="btn ghost" data-a="skip-onboard">Skip for now</button></div>`;
-  out += `<div id="claimbar" class="claims"></div>` + installCard();
+  out += `<div id="claimbar" class="claims"></div><div id="ivslot">${ivCardHTML()}</div>` + installCard();
 
   // 1 · Energy
   out += `<div class="card claim" data-claim="energy"><span class="ctag" aria-hidden="true"></span><div class="row between"><h2>Energy today</h2>${d.energy ? `<span class="small muted">${d.energy === 'rest' ? 'Rest is part of the plan' : `${t} check${t === 1 ? '' : 's'} = a day that counts`}</span>` : ''}</div>
@@ -316,7 +316,7 @@ function vProgress() {
   return `<h1>Progress</h1><p class="muted">Everything here accumulates. A missed day never takes anything away.</p>
     <div class="subnav" role="tablist">${[['overview', 'Overview'], ['week', 'This week'], ['patterns', 'Patterns']].map(([id, l]) =>
       `<button role="tab" aria-selected="${cur === id}" class="${cur === id ? 'on' : ''}" data-a="ptab" data-id="${id}">${l}${id === 'week' && weekPending ? '<i class="dot" aria-hidden="true"></i>' : ''}</button>`).join('')}</div>
-    ${views[cur]}`;
+    ${ivInsightCard()}${views[cur]}`;
 }
 function recommend(r, topP, wk, drift, tc = { heavy: 0 }) {
   if (r.eligible >= 3 && r.wins / r.eligible < 0.4) return 'Expectations are too high for this season. Choose Low energy on hard days on purpose: three checks done is better than a skipped day.';
@@ -388,6 +388,7 @@ function vCompass() {
       <h3>Rules · constraints</h3>
       ${C.rules.map((r, i) => `<div class="row" style="margin:6px 0"><input type="text" data-bind="c:rules.${i}" value="${esc(r)}"><button class="link" data-a="rule-del" data-i="${i}" aria-label="Delete rule">✕</button></div>`).join('')}
       <button class="btn ghost sm" data-a="rule-add" style="margin-top:6px">+ Rule</button>`)}
+    ${grp('voice', '🗣', 'Inner voice', iv().cfg.on ? `On · up to ${iv().cfg.perDay} a day` : 'Off', [], ivSettingsHTML())}
     ${grp('settings', '⚙️', 'Settings', 'Reminders · voice · backup', [], `
       <h3>Reminders</h3><p class="small muted">Two quiet nudges a day by default. Downloads a calendar file; open it on your phone to add it.</p>
       <div class="row"><div class="grow"><label>Morning</label>${inp('R:morning', '', 'time')}</div><div class="grow"><label>Evening</label>${inp('R:evening', '', 'time')}</div></div>
@@ -594,6 +595,7 @@ const A = {
   },
   check(b) {
     const d = day(), k = dkey(), was = status(k), before = lifetime(), id = b.dataset.id; d.checks[id] = !d.checks[id]; save(); buzz(); rerender(d.checks[id] ? id : null);
+    if (ivOnCheck(d.checks[id])) return; // a nudge just led here: the acknowledgment carries the real numbers
     if (status(k) === 'win' && was !== 'win') toast(d.energy === 'low' ? 'Low-energy day, done. It counts fully.' : 'This day counts.'); else milestoneToast(before);
   },
   focus(b) { const d = day(), before = lifetime(); d.focus = Math.max(0, d.focus + +b.dataset.v); save(); buzz(); rerender(+b.dataset.v > 0 ? 'focus' : null); milestoneToast(before); },
@@ -658,6 +660,8 @@ const A = {
   wipe() { if (confirm('Erase everything on this device? This cannot be undone.')) { localStorage.removeItem(KEY); S = fresh(); render(); } },
 };
 
+Object.assign(A, IV_ACTIONS);
+
 function download(name, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type })); const a = document.createElement('a');
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -705,10 +709,13 @@ document.addEventListener('toggle', e => { const g = e.target.dataset && e.targe
 setInterval(() => {
   if (lastDay && dkey() !== lastDay && !document.activeElement?.dataset?.bind && $('#modal').hidden && !rec) return render(); // the day rolled over while open
   document.querySelectorAll('.countdown').forEach(c => { c.textContent = untilMidnight(); });
+  ivTick();
 }, 30000);
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (tab === 'today') render(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.activeElement?.dataset?.bind && $('#modal').hidden) render(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.activeElement?.dataset?.bind && $('#modal').hidden) render(); if (!document.hidden) ivTick(); });
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 save(); // persist any v1 → v2 migration
+ivBoot();
 render();
+ivTick();
