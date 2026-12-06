@@ -275,7 +275,7 @@ function ivTick(now = new Date(), fromPush = false) {
   const via = ivDue(now, { grace: ivPushOn() && !fromPush ? 3 : 0 }); save();
   if (via) ivDeliver(via, now);
   const m = nowMin(now), plan = ivPlan(dkey(now)), grace = ivPushOn() ? 3 : 0, next = plan.slots.filter((at, i) => at + grace > m && !plan.done.includes(i))[0];
-  const nextAt = Math.min(next != null ? (next + grace - m) * 6e4 - now.getSeconds() * 1e3 : Infinity, s.snooze ? s.snooze - now : Infinity);
+  const nextAt = Math.min(next != null ? (next + grace - m) * 6e4 - now.getSeconds() * 1e3 : Infinity, s.snooze ? ivSnoozeAt(now) - now : Infinity); // a held snooze waits for quiet hours to end, not a busy loop
   if (nextAt < 864e5) ivTimer = setTimeout(() => ivTick(), Math.max(1000, nextAt + 500)); // fires if the page is still alive
 }
 
@@ -283,6 +283,13 @@ function ivTick(now = new Date(), fromPush = false) {
 const IV_PUSH_URL = ''; // set after deploying /push (Cloudflare Worker); can be overridden in settings
 const ivPushOn = () => !!(iv().push && iv().push.endpoint);
 // Every time a line could go out in the next few days, as epoch ms. Today honours what's already been sent and suppression.
+// When a snooze will actually fire: ivDue holds it through quiet hours, so then it's the end of them.
+function ivSnoozeAt(now = new Date()) {
+  const s = iv(), c = s.cfg; if (!s.snooze) return 0;
+  const from = new Date(Math.max(s.snooze, +now)); if (!inQuiet(nowMin(from), c)) return s.snooze; // past and not held: due now
+  const qe = toMin(c.quietTo); if (qe == null) return 0;
+  const e = new Date(from); e.setHours(0, qe, 0, 0); if (+e <= +from) e.setDate(e.getDate() + 1); return +e;
+}
 function ivUpcoming(now = new Date(), days = 3) {
   const s = iv(), c = s.cfg; if (!c.on || !(+c.perDay)) return [];
   const k0 = dkey(now), m = nowMin(now), ctx = ivContext(ivFacts(now))[0], today = ivToday(now), plan = ivPlan(k0), out = [];
@@ -290,11 +297,7 @@ function ivUpcoming(now = new Date(), days = 3) {
   if (ctx === 'rest_day' || ctx === 'done') left = Math.min(left, 1);
   plan.slots.forEach((at, i) => { if (at > m && !plan.done.includes(i) && left-- > 0) out.push(ivAt(k0, at)); });
   for (let dd = 1; dd <= days; dd++) { const k = addDays(k0, dd); ivSlots(k, c).forEach(at => out.push(ivAt(k, at))); }
-  if (s.snooze && s.snooze > +now) { // ivDue holds a snooze through quiet hours, so knock when they end
-    const sd = new Date(s.snooze), sm = nowMin(sd), qe = toMin(c.quietTo);
-    let at = s.snooze; if (inQuiet(sm, c) && qe != null) { const e = new Date(sd); e.setHours(0, qe, 0, 0); if (+e <= s.snooze) e.setDate(e.getDate() + 1); at = +e; }
-    if (!(dkey(new Date(at)) === k0 && ivSuppressed(ctx, today))) out.push(at);
-  }
+  const sz = ivSnoozeAt(now); if (sz && !(dkey(new Date(sz)) === k0 && ivSuppressed(ctx, today))) out.push(sz);
   return [...new Set(out)].sort((a, b) => a - b).slice(0, 40);
 }
 const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

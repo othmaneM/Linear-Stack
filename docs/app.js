@@ -548,7 +548,7 @@ setInterval(() => {
   ivMergeOutbox().then(merged => { if (merged && tab === 'today' && !document.activeElement?.dataset?.bind) render(); ivTick(); }); // what the worker already sent counts first
 }, 30000);
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (tab === 'today') render(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.activeElement?.dataset?.bind && $('#modal').hidden) render(); if (!document.hidden) ivMergeOutbox().then(merged => { if (merged) render(); ivTick(); }); else mirrorNow(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.activeElement?.dataset?.bind && $('#modal').hidden) render(); if (!document.hidden) ivMergeOutbox().then(merged => { if (merged && !document.activeElement?.dataset?.bind && $('#modal').hidden) render(); ivTick(); }); else mirrorNow(); });
 addEventListener('pagehide', () => mirrorNow()); // the worker may run next: give it the latest state
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
