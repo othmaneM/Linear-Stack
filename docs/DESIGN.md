@@ -71,3 +71,12 @@ Short nudges in the voice of a drier, more disciplined you. Files: `voice-lib.js
 - **Selection**: personality share × bandit weight per personality and per pattern ((wins+1)/(n+2), floor 0.4, cap 2) × 1.8 boost when the pattern fits the state. No same primary pattern twice in a row, max twice a day per pattern, no repeat within 14 days. Variables only render from real values, else the fallback line, else the line is skipped. Open loops only fire when their insight exists.
 - **Delivery**: up to 4 per day, a seeded random minute inside equal windows of the waking day, slid out of quiet hours. Delivered as a card on Today; as a system notification (with Start 10 min / Already did it) when the page is backgrounded and permission is granted. Missed slots are skipped, not stacked. Calendar fallback: 14 days of data-free lines as .ics alerts, deep-linking back via `?ivm=`.
 - **Measurement**: positive = Start / Already did it / Log it (or ticking a tile) within 60 minutes; Not this one and dismissals count against. Stats under Compass → Inner voice.
+
+## Background push (v5)
+- The `push/` folder holds a Cloudflare Worker with D1 and a per-minute cron. The app sends it its push subscription plus the next 3 days of slot times (`ivUpcoming`, at most 40). It never sends content.
+- At a slot, the worker sends an encrypted `{"t":"tick"}` (RFC 8291 encryption and VAPID authentication, done with WebCrypto, no dependencies).
+- `sw.js` imports `core.js`, `voice-lib.js` and `voice.js`. It reads the state the app mirrors to IndexedDB (`save()` → `mirrorSoon`) and runs the same engine (`ivOnPush`). It shows the line, then records it in an outbox.
+- The app merges the outbox on open (`ivMergeOutbox`), so the notification, the card and the log all match.
+- Any data change resyncs the schedule (debounced). The worker also resyncs after every push.
+- If an open, visible Chrome tab exists, a push becomes an in-app tick. Safari always shows something; when nothing is due, that is a silent "All quiet" note that closes itself.
+- The calendar `.ics` export stays as a no-server fallback.

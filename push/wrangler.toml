@@ -1,0 +1,19 @@
+# Levers push server. See README.md for the one-time setup.
+name = "levers-push"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+
+[vars]
+# The app's origin(s), comma-separated. Only these can register a subscription.
+ALLOWED_ORIGINS = "https://othmanem.github.io"
+VAPID_SUBJECT = "https://github.com/othmaneM/Linear-Stack"
+# VAPID_PUBLIC goes here after running keys.mjs; VAPID_PRIVATE is a secret (wrangler secret put VAPID_PRIVATE).
+VAPID_PUBLIC = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "levers-push"
+database_id = "REPLACE_WITH_ID_FROM_d1_create"
+
+[triggers]
+crons = ["* * * * *"]

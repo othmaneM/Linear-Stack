@@ -191,27 +191,61 @@ function ivPick(now, opt) {
 }
 
 /* ---------- schedule: up to N a day inside waking hours, a random minute inside each window ---------- */
-function ivPlan(k = dkey()) {
-  const s = iv(), c = s.cfg, sig = [c.wake, c.sleep, c.quietFrom, c.quietTo, c.perDay].join('|');
-  if (s.plan[k] && s.plan[k].sig === sig) return s.plan[k];
-  const [w, span] = ivSpan(c), n = Math.max(0, Math.min(4, +c.perDay || 0)), slots = [];
+// Pure: the minutes (from midnight) a day's lines are due. Stable for a given day and settings.
+function ivSlots(k, c = iv().cfg) {
+  const sig = ivSig(c), [w, span] = ivSpan(c), n = Math.max(0, Math.min(4, +c.perDay || 0)), slots = [];
   for (let i = 0; i < n; i++) {
     const a = Math.round(w + span * i / n + 20), b = Math.round(w + span * (i + 1) / n - 20); if (b <= a) continue;
     let at = Math.round(a + hash(`${k}|${i}|${sig}`) * (b - a));
     while (at <= b && inQuiet(at, c)) at += 5; // slide out of quiet hours, but only within its own window
     if (at <= b) slots.push(at);
   }
-  const old = s.plan[k]; s.plan[k] = { sig, slots, done: old ? old.done.filter(i => i < slots.length) : [] };
-  for (const kk in s.plan) if (kk < addDays(k, -2)) delete s.plan[kk];
+  return slots;
+}
+const ivSig = c => [c.wake, c.sleep, c.quietFrom, c.quietTo, c.perDay].join('|');
+function ivPlan(k = dkey()) {
+  const s = iv(), c = s.cfg, sig = ivSig(c);
+  if (s.plan[k] && s.plan[k].sig === sig) return s.plan[k];
+  const slots = ivSlots(k, c), old = s.plan[k];
+  s.plan[k] = { sig, slots, done: old ? old.done.filter(i => i < slots.length) : [] };
+  for (const kk in s.plan) if (kk < addDays(dkey(), -2)) delete s.plan[kk];
   return s.plan[k];
 }
+const ivAt = (k, at) => { const [y, mo, d] = k.split('-').map(Number); return +new Date(y, mo - 1, d, Math.floor(at / 60), at % 60); };
+const ivToday = (now = new Date()) => iv().log.filter(e => e.t >= new Date(now).setHours(0, 0, 0, 0) && e.t < +now + 1 && e.via !== 'test');
+const ivSuppressed = (ctx, today) => (ctx === 'rest_day' && today.length >= 1) || (ctx === 'done' && today.some(e => e.c === 'done'));
 
-/* ---------- delivery ---------- */
+/* ---------- delivery: one decision, shared by the page and the service worker ---------- */
 let ivTimer = null, ivSessT = null;
+const IS_PAGE = typeof document !== 'undefined';
+// Marks due slots as handled and says whether a line should go out now ('slot' | 'snooze' | null).
+function ivDue(now = new Date(), opt = {}) {
+  const s = iv(), c = s.cfg; if (!c.on || !(+c.perDay)) return null;
+  const k = dkey(now), m = nowMin(now), plan = ivPlan(k), ctx = ivContext(ivFacts(now))[0], today = ivToday(now);
+  const cur = s.log.find(e => e.i === s.cur), quiet = inQuiet(m, c), busy = !opt.push && !!(cur && !cur.o && now - cur.t < 45 * 6e4), held = quiet || busy || ivSuppressed(ctx, today);
+  let via = null;
+  if (s.snooze && +now >= s.snooze && !quiet) { s.snooze = 0; if (!held) via = 'snooze'; }
+  const due = plan.slots.map((at, i) => ({ at, i })).filter(x => x.at <= m - (opt.grace || 0) && !plan.done.includes(x.i));
+  if (due.length) {
+    due.forEach(x => plan.done.push(x.i));
+    const latest = due.at(-1); // slots missed while nothing was running are skipped, not stacked
+    if (!via && m - latest.at <= 120 && !held && today.length < +c.perDay) via = 'slot';
+  }
+  return via;
+}
+function ivMakeEntry(via, now = new Date()) {
+  const s = iv(), pick = ivPick(now); if (!pick) return null;
+  const e = { i: uid(), m: pick.m.id, p: pick.m.pattern, s: pick.m.secondary_pattern || '', y: pick.m.personality, c: pick.ctx, h: pick.habit || '', text: pick.text, link: pick.m.deep_link || 'today', t: +now, o: null, ot: 0, via };
+  s.log.push(e); if (s.log.length > 600) s.log.splice(0, s.log.length - 600);
+  s.cur = e.i;
+  return e;
+}
+const ivNotifActions = ctx => ivActionsFor(ctx).filter(([a]) => a !== 'nr').slice(0, 2).map(([action, title]) => ({ action, title }));
+const ivNotifOpts = e => ({ body: e.text, tag: 'inner-voice', renotify: true, icon: 'icon-192.png', badge: 'icon-192.png', data: { id: e.i }, actions: ivNotifActions(e.c) });
 async function ivSystem(title, body, data, actions = []) {
-  if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+  if (!('Notification' in self) || Notification.permission !== 'granted') return false;
   try {
-    const reg = await navigator.serviceWorker?.getRegistration();
+    const reg = IS_PAGE ? await navigator.serviceWorker?.getRegistration() : self.registration;
     const opts = { body, tag: 'inner-voice', renotify: true, icon: 'icon-192.png', badge: 'icon-192.png', data };
     if (reg) { await reg.showNotification(title, { ...opts, actions: actions.slice(0, Notification.maxActions || 2) }); return true; }
     new Notification(title, opts); return true;
@@ -224,33 +258,121 @@ function ivActionsFor(ctx) {
   return ctx === 'low_energy' ? [base[1], base[2], base[0], base[4], base[5]] : base;
 }
 function ivDeliver(via = 'slot', now = new Date()) {
-  const s = iv(), pick = ivPick(now); if (!pick) return null;
-  const e = { i: uid(), m: pick.m.id, p: pick.m.pattern, s: pick.m.secondary_pattern || '', y: pick.m.personality, c: pick.ctx, h: pick.habit || '', text: pick.text, link: pick.m.deep_link || 'today', t: +now, o: null, ot: 0, via };
-  s.log.push(e); if (s.log.length > 600) s.log.splice(0, s.log.length - 600);
-  s.cur = e.i; save();
-  if (document.hidden) ivSystem('Levers', e.text, { id: e.i }, ivActionsFor(e.c).filter(([a]) => a !== 'nr').slice(0, 2).map(([action, title]) => ({ action, title })));
+  const e = ivMakeEntry(via, now); if (!e) return null;
+  save();
+  if (document.hidden) ivSystem('Levers', e.text, { id: e.i }, ivNotifActions(e.c));
   ivRefresh();
   return e;
 }
-function ivTick(now = new Date()) {
+function ivTick(now = new Date(), fromPush = false) {
   const s = iv(), c = s.cfg; ivSessionCheck();
   clearTimeout(ivTimer);
   if (!c.on || !(+c.perDay)) return;
-  const k = dkey(now), m = nowMin(now), plan = ivPlan(k), f = ivFacts(now), ctx = ivContext(f)[0];
-  const today = s.log.filter(e => e.t >= new Date(now).setHours(0, 0, 0, 0) && e.via !== 'test');
-  const cur = s.log.find(e => e.i === s.cur);
-  const quiet = inQuiet(m, c), busy = cur && !cur.o && now - cur.t < 45 * 6e4;
-  const suppressed = (ctx === 'rest_day' && today.length >= 1) || (ctx === 'done' && today.some(e => e.c === 'done'));
-  if (s.snooze && +now >= s.snooze && !quiet) { s.snooze = 0; save(); if (!busy && !suppressed) ivDeliver('snooze', now); }
-  const due = plan.slots.map((at, i) => ({ at, i })).filter(x => x.at <= m && !plan.done.includes(x.i));
-  if (due.length) {
-    due.forEach(x => plan.done.push(x.i)); save();
-    const latest = due.at(-1); // slots missed while the app was closed are skipped, not stacked
-    if (m - latest.at <= 120 && !quiet && !busy && !suppressed && today.length < +c.perDay) ivDeliver('slot', now);
-  }
-  const next = plan.slots.filter((at, i) => at > m && !plan.done.includes(i))[0];
-  const nextAt = Math.min(next != null ? (next - m) * 6e4 - now.getSeconds() * 1e3 : Infinity, s.snooze ? s.snooze - now : Infinity);
+  // In the background with push connected, the service worker delivers; the page would only double it.
+  if (document.hidden && ivPushOn()) return;
+  // With push on, the server's knock goes first; the page's own timer only steps in 3 minutes later if it never came.
+  const via = ivDue(now, { grace: ivPushOn() && !fromPush ? 3 : 0 }); save();
+  if (via) ivDeliver(via, now);
+  const m = nowMin(now), plan = ivPlan(dkey(now)), grace = ivPushOn() ? 3 : 0, next = plan.slots.filter((at, i) => at + grace > m && !plan.done.includes(i))[0];
+  const nextAt = Math.min(next != null ? (next + grace - m) * 6e4 - now.getSeconds() * 1e3 : Infinity, s.snooze ? s.snooze - now : Infinity);
   if (nextAt < 864e5) ivTimer = setTimeout(() => ivTick(), Math.max(1000, nextAt + 500)); // fires if the page is still alive
+}
+
+/* ---------- background push: a tiny timer server wakes the service worker at the times below ---------- */
+const IV_PUSH_URL = ''; // set after deploying /push (Cloudflare Worker); can be overridden in settings
+const ivPushOn = () => !!(iv().push && iv().push.endpoint);
+// Every time a line could go out in the next few days, as epoch ms. Today honours what's already been sent and suppression.
+function ivUpcoming(now = new Date(), days = 3) {
+  const s = iv(), c = s.cfg; if (!c.on || !(+c.perDay)) return [];
+  const k0 = dkey(now), m = nowMin(now), ctx = ivContext(ivFacts(now))[0], today = ivToday(now), plan = ivPlan(k0), out = [];
+  let left = ivSuppressed(ctx, today) ? 0 : +c.perDay - today.length;
+  if (ctx === 'rest_day' || ctx === 'done') left = Math.min(left, 1);
+  plan.slots.forEach((at, i) => { if (at > m && !plan.done.includes(i) && left-- > 0) out.push(ivAt(k0, at)); });
+  for (let dd = 1; dd <= days; dd++) { const k = addDays(k0, dd); ivSlots(k, c).forEach(at => out.push(ivAt(k, at))); }
+  if (s.snooze && s.snooze > +now) out.push(s.snooze);
+  return [...new Set(out)].sort((a, b) => a - b).slice(0, 40);
+}
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = str => { const s = str.replace(/-/g, '+').replace(/_/g, '/'), b = atob(s + '==='.slice((s.length + 3) % 4)); return Uint8Array.from(b, ch => ch.charCodeAt(0)); };
+const ivPushReg = async () => IS_PAGE ? navigator.serviceWorker?.ready : self.registration;
+async function ivPushPost(path, body) {
+  const url = (iv().push && iv().push.url || IV_PUSH_URL).replace(/\/+$/, '');
+  const r = await fetch(url + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(`${r.status} ${await r.text().catch(() => '')}`.trim());
+  return r.json().catch(() => ({}));
+}
+// Sends the schedule when it changed (or every 12 hours). Returns true when the server has the latest.
+let ivPushBusy = Promise.resolve();
+function ivPushSync(force = false) { return (ivPushBusy = ivPushBusy.then(() => ivPushSyncNow(force), () => ivPushSyncNow(force))); }
+async function ivPushSyncNow(force) {
+  if (!IS_PAGE && !await ivWorkerState()) return false; // the app may have changed things (or turned push off) since
+  const s = iv(); if (!ivPushOn()) return false;
+  const reg = await ivPushReg(), sub = await reg?.pushManager?.getSubscription();
+  if (!sub) { s.push.endpoint = ''; s.push.err = 'The subscription was removed. Connect again.'; if (IS_PAGE) save(); return false; }
+  const times = s.cfg.on ? ivUpcoming() : [], sig = sub.endpoint + '|' + times.join(',');
+  if (!force && s.push.sig === sig && Date.now() - (s.push.at || 0) < 12 * 36e5) return true;
+  try { await ivPushPost('/schedule', { subscription: sub.toJSON(), times }); s.push.sig = sig; s.push.at = Date.now(); s.push.err = ''; s.push.endpoint = sub.endpoint; }
+  catch (err) { s.push.err = `Couldn't reach the push server (${err.message || err}).`; }
+  if (IS_PAGE) save();
+  return !s.push.err;
+}
+let ivPushT = null;
+function ivPushSoon() { if (!IS_PAGE || !ivPushOn()) return; clearTimeout(ivPushT); ivPushT = setTimeout(() => ivPushSync(), 2500); }
+async function ivPushConnect(url) {
+  const s = iv(); s.push = { ...(s.push || {}), url: (url || IV_PUSH_URL).trim(), err: '' };
+  if (!s.push.url) throw new Error('Add the push server address first.');
+  if (!('PushManager' in self)) throw new Error('This browser has no web push here. On iPhone, open Levers from the home screen icon (iOS 16.4+).');
+  if (Notification.permission !== 'granted' && await Notification.requestPermission() !== 'granted') throw new Error('Notifications are blocked for Levers in system settings.');
+  const base = s.push.url.replace(/\/+$/, ''), r = await fetch(base + '/vapid'); if (!r.ok) throw new Error(`The server answered ${r.status}.`);
+  const { key } = await r.json(), reg = await ivPushReg();
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && sub.options && sub.options.applicationServerKey && b64u(sub.options.applicationServerKey) !== key) { await sub.unsubscribe(); sub = null; }
+  sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u(key) });
+  s.push.endpoint = sub.endpoint; s.push.sig = ''; save();
+  if (!await ivPushSync(true)) throw new Error(s.push.err);
+  return true;
+}
+async function ivPushDisconnect() {
+  clearTimeout(ivPushT); await ivPushBusy.catch(() => {}); // a sync already on its way must land before the unsubscribe
+  const s = iv(), reg = await ivPushReg(), sub = await reg?.pushManager?.getSubscription();
+  if (sub) { await ivPushPost('/unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
+  s.push = { url: s.push ? s.push.url : '' }; save(); await mirrorNow();
+}
+
+/* ---------- what the service worker did while the app was closed ---------- */
+// Outbox records: { k, done[], snooze, entry? }. Applied in order; entries the page already has are skipped.
+function ivApplyOutbox(out) {
+  const s = iv(); let last = null;
+  for (const r of out || []) {
+    const plan = ivPlan(r.k); (r.done || []).forEach(i => { if (!plan.done.includes(i)) plan.done.push(i); });
+    if ('snooze' in r) s.snooze = r.snooze;
+    if (r.entry && !s.log.some(e => e.i === r.entry.i)) { s.log.push(r.entry); last = r.entry; }
+  }
+  if (last && !last.o && Date.now() - last.t < 3 * 36e5) s.cur = last.i;
+  return !!(out && out.length);
+}
+async function ivMergeOutbox() {
+  let out; try { out = await idb.get('iv-outbox'); } catch (e) { return false; }
+  if (!out || !out.length) return false;
+  ivApplyOutbox(out); save();
+  const ids = new Set(out.map(r => r.id)); // remove only what was merged, in case the worker appended meanwhile
+  try { const now = (await idb.get('iv-outbox')) || []; await idb.set('iv-outbox', now.filter(r => !ids.has(r.id))); } catch (e) { /* retried next time */ }
+  return true;
+}
+// Service worker side of a push: same rules as the page, using the mirrored state.
+// Worker side: the latest state the app mirrored, plus what earlier pushes already did.
+async function ivWorkerState() {
+  const snap = await idb.get('state').catch(() => null); if (!snap) return null;
+  S = migrate(snap);
+  const out = (await idb.get('iv-outbox').catch(() => null)) || [];
+  ivApplyOutbox(out); return out;
+}
+async function ivOnPush(now = new Date()) {
+  const out = await ivWorkerState(); if (!out) return null;
+  const via = ivDue(now, { push: true }), e = via ? ivMakeEntry(via, now) : null, k = dkey(now);
+  out.push({ id: uid(), k, done: ivPlan(k).done.slice(), snooze: iv().snooze, entry: e });
+  await idb.set('iv-outbox', out.slice(-200));
+  return e;
 }
 
 /* ---------- responses ---------- */
@@ -359,11 +481,15 @@ function ivSettingsHTML() {
     <div class="row between"><b>${c.on ? 'On' : 'Off'}</b><button class="btn ${c.on ? 'ghost' : ''} sm" data-a="iv-on">${c.on ? 'Turn off' : 'Turn on'}</button></div>
     ${c.on ? `<p class="small dim">${today} today${nextAt != null ? ` · next around ${clock(new Date(new Date().setHours(Math.floor(nextAt / 60), nextAt % 60)))}` : ''}</p>` : ''}
     <h3>Delivery</h3>
-    <p class="small muted">${perm === 'granted' ? 'Notifications allowed. Phones let a web app notify while it is open or recently used; otherwise the line waits for you here on Today.'
-      : perm === 'unsupported' ? 'This browser can\'t show notifications for web apps. On iPhone, add Levers to the home screen first (iOS 16.4+). Lines still appear on Today.'
-      : 'Lines appear on Today. Allow notifications to also get them while the app is in the background.'}</p>
-    <div class="row">${perm === 'default' ? '<button class="btn sm" data-a="iv-perm">Allow notifications</button>' : ''}<button class="btn ghost sm" data-a="iv-test">Send a test</button></div>
-    <p class="small muted">Calendar version: 14 days of lines as calendar alerts, which ring even when the app is closed. It can't see today's data, so it only uses lines that don't need any.</p>
+    ${ivPushOn() ? `<p class="small muted">Background notifications are on: lines arrive on this phone even when Levers is closed. The server only knows when to knock, never what you did.</p>
+      ${s.push.err ? `<p class="small" style="color:var(--bad)">${esc(s.push.err)}</p>` : `<p class="small dim">Synced ${s.push.at ? clock(new Date(s.push.at)) : '—'} · next ${(() => { const t = ivUpcoming()[0]; return t ? `${new Date(t).toDateString() === new Date().toDateString() ? '' : new Date(t).toLocaleDateString(undefined, { weekday: 'short' }) + ' '}${clock(new Date(t))}` : 'none scheduled'; })()}</p>`}
+      <div class="row"><button class="btn ghost sm" data-a="iv-push-sync">Sync now</button><button class="btn ghost sm" data-a="iv-test">Send a test</button><button class="btn danger sm" data-a="iv-push-off">Turn off</button></div>`
+    : `<p class="small muted">${perm === 'unsupported' ? 'This browser can\'t show notifications for web apps. On iPhone, add Levers to the home screen and open it from there (iOS 16.4+). Lines still appear on Today.'
+      : 'Lines appear on Today while you use the app. Turn on background notifications to get them when Levers is closed.'}</p>
+      ${perm === 'unsupported' ? '' : `<label>Push server</label><input type="url" id="iv-push-url" inputmode="url" placeholder="https://levers-push.<you>.workers.dev" value="${esc((s.push && s.push.url) || IV_PUSH_URL)}">
+      ${s.push && s.push.err ? `<p class="small" style="color:var(--bad)">${esc(s.push.err)}</p>` : ''}
+      <div class="row"><button class="btn sm" data-a="iv-push-on">Turn on background notifications</button></div>`}`}
+    <p class="small muted">Calendar version: 14 days of lines as calendar alerts, a fallback that needs no server. It can't see today's data, so it only uses lines that don't need any.</p>
     <button class="btn ghost sm" data-a="iv-ics">Download 14 days (.ics)</button>
     <h3>Timing</h3>
     <div class="row"><div class="grow"><label>Per day</label><select data-bind="I:perDay" data-rerender="1">${[1, 2, 3, 4].map(n => opt(String(n), String(n), String(c.perDay))).join('')}</select></div>
@@ -399,7 +525,7 @@ function ivICS() {
   const ev = [], used = new Set(); let lastP = '';
   const perDay = Math.max(1, Math.min(+c.perDay || 1, Math.ceil(order.length / 14))); // fewer per day rather than repeats within 14 days
   for (let dd = 0; dd < 14; dd++) {
-    const k = addDays(dkey(), dd), all = ivPlan(k).slots, slots = all.filter((_, i) => i % Math.ceil(all.length / perDay) === 0).slice(0, perDay); delete s.plan[k];
+    const k = addDays(dkey(), dd), all = ivSlots(k, c), slots = all.filter((_, i) => i % Math.ceil(all.length / perDay) === 0).slice(0, perDay);
     for (const at of slots) {
       if (dd === 0 && at <= nowMin()) continue;
       const m = order.find(x => !used.has(x.id) && x.pattern !== lastP) || order.find(x => !used.has(x.id)); if (!m) break; // never repeats inside the 14 days
@@ -410,7 +536,6 @@ function ivICS() {
         'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:PT0M', `DESCRIPTION:${icsText(text)}`, 'END:VALARM', 'END:VEVENT'].join('\r\n'));
     }
   }
-  ivPlan(); save();
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Levers//Inner Voice//EN', 'CALSCALE:GREGORIAN', ...ev, 'END:VCALENDAR'].join('\r\n');
 }
 
@@ -436,6 +561,13 @@ const IV_ACTIONS = {
     const shown = await ivSystem('Levers', x.text, { test: 1 }, [{ action: 'start', title: 'Start 10 min' }, { action: 'done', title: 'Already did it' }]);
     toast(shown ? 'Sent. Tests don\'t count in the stats.' : x.text); render();
   },
+  async 'iv-push-on'(b) {
+    const url = ($('#iv-push-url') || {}).value || IV_PUSH_URL; b.disabled = true; b.textContent = 'Connecting…';
+    try { await ivPushConnect(url); toast('Background notifications on.'); } catch (err) { iv().push = { ...(iv().push || {}), url, endpoint: iv().push?.endpoint || '', err: err.message || String(err) }; save(); }
+    render();
+  },
+  async 'iv-push-off'() { await ivPushDisconnect(); render(); toast('Background notifications off.'); },
+  async 'iv-push-sync'() { const okd = await ivPushSync(true); render(); toast(okd ? 'Synced.' : 'Sync failed.'); },
   'iv-ics'() { download('levers-inner-voice.ics', ivICS(), 'text/calendar'); toast('Open the file to add it to your calendar'); },
 };
 
@@ -446,8 +578,9 @@ function ivBoot() {
   if (mid) { const m = IV_LIB.find(x => x.id === mid); if (m) { const e = { i: uid(), m: m.id, p: m.pattern, s: m.secondary_pattern || '', y: m.personality, c: 'not_started', h: '', text: /\{/.test(m.text) ? m.fallback_text : m.text, link: m.deep_link || 'today', t: Date.now(), o: null, ot: 0, via: 'calendar' }; iv().log.push(e); iv().cur = e.i; save(); } }
   if (ins) { ivInsightKey = ins; tab = 'progress'; ptab = 'overview'; }
   if (iv().session) ivSessionLoop();
-  if (id && act) setTimeout(() => ivDo(id, act), 0);
-  else if (id) { iv().cur = id; save(); }
-  navigator.serviceWorker?.addEventListener('message', ev => { const x = ev.data || {}; if (x.type !== 'iv') return;
-    if (x.act === 'close') { if (x.id) ivResolve(x.id, 'dismiss'); ivRefresh(); } else if (x.id && x.act) ivDo(x.id, x.act); else if (x.id) { iv().cur = x.id; save(); tab = 'today'; render(); } });
+  // Lines the service worker delivered while the app was closed come in first, so a tap on one finds it.
+  const handle = (lid, a) => { if (lid && a) ivDo(lid, a); else if (lid && iv().log.some(e => e.i === lid)) { iv().cur = lid; save(); if (!a) { tab = 'today'; render(); } } };
+  ivMergeOutbox().then(merged => { if (id) handle(id, act); else if (merged) { if (tab === 'today' && !document.activeElement?.dataset?.bind) render(); } ivTick(); ivPushSync(); });
+  navigator.serviceWorker?.addEventListener('message', ev => { const x = ev.data || {}; if (x.type === 'iv-tick') return void ivMergeOutbox().then(() => { ivTick(new Date(), true); render(); }); if (x.type !== 'iv') return;
+    ivMergeOutbox().then(() => { if (x.act === 'close') { if (x.id) ivResolve(x.id, 'dismiss'); ivRefresh(); } else handle(x.id, x.act); }); });
 }
