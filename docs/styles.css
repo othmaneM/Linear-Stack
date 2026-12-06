@@ -163,3 +163,53 @@ details summary{cursor:pointer}
   padding:10px 16px;border-radius:999px;font-weight:600;font-size:14px;z-index:30;box-shadow:0 10px 30px rgba(0,0,0,.45);animation:toast .35s var(--ease);white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
 @keyframes toast{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* ---------- claims: fields waiting for input, like daily rewards ---------- */
+@property --a { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+.claim{position:relative;border-radius:16px;transition:background .4s var(--ease),box-shadow .4s var(--ease)}
+.claim:not(.card){margin:12px -6px;padding:2px 6px 8px}
+.claim.bare{margin:12px -6px;padding:8px 6px}
+.ctag{position:absolute;top:-9px;right:10px;z-index:2;font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;
+  padding:3px 9px;border-radius:99px;display:none;pointer-events:none}
+.claimable>.ctag{display:block;background:var(--accent);color:#1d1407;box-shadow:0 4px 14px rgba(232,180,100,.35);animation:bob 2.4s var(--ease) infinite}
+.claimable>.ctag::before{content:'＋ Claim'}
+.claimed>.ctag{display:block;background:var(--good);color:#0b1a12}
+.claimed>.ctag::before{content:'✓ Claimed'}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+/* animated gold edge */
+.claimable{background:linear-gradient(160deg,rgba(232,180,100,.09),rgba(232,180,100,.02) 60%);box-shadow:0 0 0 1px rgba(232,180,100,.18),0 0 28px -8px rgba(232,180,100,.35)}
+.claimable::after{content:'';position:absolute;inset:-1px;border-radius:inherit;padding:1.5px;pointer-events:none;
+  background:conic-gradient(from var(--a),rgba(232,180,100,.05) 0deg,#f6d79b 60deg,rgba(232,180,100,.05) 140deg,rgba(232,180,100,.05) 360deg);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:spin 3.2s linear infinite}
+@keyframes spin{to{--a:360deg}}
+.card.claimable{border-color:transparent}
+.claimable input,.claimable textarea{background:#221d15;border-color:#4a3c24}
+.claimable input::placeholder,.claimable textarea::placeholder{color:#a08a68}
+.claimable:focus-within{box-shadow:0 0 0 1px rgba(232,180,100,.5),0 0 40px -6px rgba(232,180,100,.55)}
+.claimable:focus-within input,.claimable:focus-within textarea{border-color:var(--accent);background:#261f15}
+.claimed{background:linear-gradient(160deg,rgba(127,200,160,.08),transparent 60%);box-shadow:0 0 0 1px rgba(127,200,160,.25)}
+.card.claimed{border-color:rgba(127,200,160,.3)}
+.claimed input,.claimed textarea{border-color:rgba(127,200,160,.35)}
+/* the moment of claiming */
+.burst{animation:burst .7s var(--ease)}
+@keyframes burst{0%{transform:scale(1)}30%{transform:scale(1.025);box-shadow:0 0 0 2px var(--good),0 0 50px rgba(127,200,160,.55)}100%{transform:scale(1)}}
+.fx{position:absolute;top:0;right:30px;width:0;height:0;pointer-events:none;z-index:3}
+.fx b{position:absolute;left:-14px;top:-10px;color:var(--good);font-size:18px;font-weight:800;text-shadow:0 2px 12px rgba(127,200,160,.6);animation:rise 1s var(--ease) forwards}
+.fx i{position:absolute;width:6px;height:6px;border-radius:50%;background:var(--accent);animation:spark .8s var(--ease) forwards}
+.fx i:nth-child(odd){background:var(--good)}
+@keyframes rise{from{transform:translateY(0) scale(.6);opacity:0}25%{opacity:1;transform:translateY(-14px) scale(1.15)}to{transform:translateY(-44px) scale(1);opacity:0}}
+@keyframes spark{from{transform:translate(0,0) scale(1);opacity:1}to{transform:translate(var(--dx),var(--dy)) scale(.2);opacity:0}}
+.flash{animation:burst .7s var(--ease)}
+/* claim bar on Today */
+.claims{background:linear-gradient(150deg,#1f1a12,var(--card) 70%);border:1px solid #3b3222;border-radius:var(--r);padding:14px 16px;margin:12px 0}
+.claims:empty{display:none}
+.meter{display:flex;gap:5px;margin:8px 0 10px}
+.meter i{flex:1;height:8px;border-radius:99px;background:var(--card2);transition:background .5s var(--ease)}
+.meter i.on{background:linear-gradient(90deg,#c9924a,var(--accent));box-shadow:0 0 10px rgba(232,180,100,.4)}
+.chip.glow{border-color:#5a4626;color:var(--accent);background:var(--accent-soft);animation:pulse 2.4s var(--ease) infinite}
+.chip.away{color:var(--muted)}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(232,180,100,0)}50%{box-shadow:0 0 0 4px rgba(232,180,100,.12)}}
+/* tab badges: claims waiting on other pages */
+#tabs button{position:relative}
+#tabs button[data-badge]:not([data-badge=""])::after{content:attr(data-badge);position:absolute;top:0;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;
+  border-radius:9px;background:var(--accent);color:#1d1407;font-size:11px;font-weight:800;line-height:18px;text-align:center;box-shadow:0 0 0 2px var(--bg);animation:bob 2.4s var(--ease) infinite}

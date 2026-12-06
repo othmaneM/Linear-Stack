@@ -177,6 +177,7 @@ function setBind(p, v) { const [b, parts] = root(p); let o = b; for (let i = 0; 
 function getBind(p) { const [b, parts] = root(p); return parts.reduce((o, k) => (o == null ? o : o[k]), b) ?? ''; }
 const ta = (bind, ph = '', rows = 3) => `<textarea data-bind="${bind}" rows="${rows}" placeholder="${esc(ph)}">${esc(getBind(bind))}</textarea>`;
 const inp = (bind, ph = '', type = 'text') => `<input type="${type}" data-bind="${bind}" placeholder="${esc(ph)}" value="${esc(getBind(bind))}">`;
+const claim = (id, inner, cls = '') => `<div class="claim ${cls}" data-claim="${id}"><span class="ctag" aria-hidden="true"></span>${inner}</div>`;
 const sel = (bind, opts) => `<select data-bind="${bind}" data-rerender="1">${opts.map(([v, l]) => `<option value="${esc(v)}" ${getBind(bind) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
 
 /* ---------- shared pieces ---------- */
@@ -190,6 +191,7 @@ const ring = (p, label, sub, cls = '') => `<div class="ring ${cls}" data-p="${p}
 /* ---------- Today: the < 2 minute check-in ---------- */
 function vToday() {
   const k = dkey(), d = day(k), C = S.compass, h = new Date().getHours();
+  if (!d.out && !d.seeded) { const y = peek(addDays(k, -1)); if (y && y.ev.tomorrow) { d.out = y.ev.tomorrow; d.seeded = true; save(); } } // carry last night's plan even if the day wasn't closed
   const dateStr = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   const t = d.energy ? target(d.energy) : 0, n = doneCount(d), st = status(k), r = rolling();
   const p = d.energy === 'rest' ? 100 : t ? Math.min(100, n / t * 100) : 0;
@@ -201,23 +203,23 @@ function vToday() {
   if (!S.onboarded) out += `<div class="card hero"><h2>Set your direction first</h2>
     <p class="muted">20–40 honest minutes: what you're moving away from, what you're building, and your one current project.</p>
     <button class="btn" data-a="reset">Begin →</button><button class="btn ghost" data-a="skip-onboard">Skip for now</button></div>`;
-  out += installCard();
+  out += `<div id="claimbar" class="claims"></div>` + installCard();
 
   // 1 · Energy
-  out += `<div class="card"><div class="row between"><h2>Energy today</h2>${d.energy ? `<span class="small muted">${d.energy === 'rest' ? 'Rest is part of the plan' : `${t} check${t === 1 ? '' : 's'} = a day that counts`}</span>` : ''}</div>
+  out += `<div class="card claim" data-claim="energy"><span class="ctag" aria-hidden="true"></span><div class="row between"><h2>Energy today</h2>${d.energy ? `<span class="small muted">${d.energy === 'rest' ? 'Rest is part of the plan' : `${t} check${t === 1 ? '' : 's'} = a day that counts`}</span>` : ''}</div>
     <div class="seg">${ENERGY.map(e => `<button class="${d.energy === e.id ? 'on' : ''}" data-a="energy" data-id="${e.id}"><span>${e.icon}</span>${e.name}<small>${e.id === 'rest' ? 'recover' : target(e.id)}</small></button>`).join('')}</div></div>`;
 
   // 2 · Check-in tiles
   if (d.energy && d.energy !== 'rest') {
-    out += `<div class="tiles">${S.checks.map(c => { const on = !!d.checks[c.id], ex = expected(c, d.energy), g = goal(c.goal);
+    out += `<div class="claim bare" data-claim="checkin"><span class="ctag" aria-hidden="true"></span><div class="tiles">${S.checks.map(c => { const on = !!d.checks[c.id], ex = expected(c, d.energy), g = goal(c.goal);
       return `<button class="tile ${on ? 'on' : ''} ${ex ? 'exp' : 'bonus'} ${pop === c.id ? 'pop' : ''}" data-a="check" data-id="${c.id}" aria-pressed="${on}" title="${esc(c.q)}">
-        <span class="ti">${c.icon}</span><span class="tn">${esc(c.name)}</span><span class="tg">${ex ? '' : 'bonus · '}${g ? g.icon : ''}</span><span class="tick">${on ? '✓' : ''}</span></button>`; }).join('')}</div>
+        <span class="ti">${c.icon}</span><span class="tn">${esc(c.name)}</span><span class="tg">${ex ? '' : 'bonus · '}${g ? g.icon : ''}</span><span class="tick">${on ? '✓' : ''}</span></button>`; }).join('')}</div></div>
       <p class="small dim center">Tap what's true. Long titles explain each one.</p>`;
   }
 
   // 3 · Output (prioritise tangible output over planning)
   out += `<div class="card"><h2>Output</h2>
-    <label>What will I produce today?</label>${inp('d:out', 'One tangible thing, e.g. "Publish the pricing page"')}
+    ${claim('output', `<label>What will I produce today?</label>${inp('d:out', 'One tangible thing, e.g. "Publish the pricing page"')}`)}
     <div class="counters">
       <div class="ctr ${pop === 'focus' ? 'pop' : ''}"><b>${Math.round(d.focus / 6) / 10}h</b><span>focused</span><div class="row"><button class="mini" data-a="focus" data-v="-30">−</button><button class="mini add" data-a="focus" data-v="30">+30m</button></div></div>
       <div class="ctr ${pop === 'deliv' ? 'pop' : ''}"><b>${d.deliv.length}</b><span>shipped</span><button class="mini add" data-a="deliv">+1</button></div>
@@ -232,10 +234,10 @@ function vToday() {
         ${d.ev.reflect ? `<p class="small dim">${esc(d.ev.rq)}</p><p>${esc(d.ev.reflect)}</p>` : '<p class="muted small">No reflection today, and that\'s fine.</p>'}
         <button class="btn ghost" data-a="share">Share today with an accountability partner</button></div>`
       : `<div class="card"><div class="row between"><h2>🌙 Evening · optional</h2><button class="link" data-a="nextr">Another</button></div>
-        <div class="badge">${esc(cat)}</div><div class="q">${esc(q)}</div>${ta('d:ev.reflect', 'A sentence is enough', 2)}
+        ${claim('reflect', `<div class="badge">${esc(cat)}</div><div class="q">${esc(q)}</div>${ta('d:ev.reflect', 'A sentence is enough', 2)}`)}
         <label>Noticed today <span class="dim">(just noticing, not scoring)</span></label>
         <div class="chips">${S.patterns.map(a => `<button class="chip ${d.ap[a.id] ? 'on soft' : ''}" data-a="ap" data-id="${a.id}">${a.icon} ${esc(a.name)}</button>`).join('')}</div>
-        <label>Tomorrow's first output</label>${inp('d:ev.tomorrow', 'Decide now, start without deliberating')}
+        ${claim('tomorrow', `<label>Tomorrow's first output</label>${inp('d:ev.tomorrow', 'Decide now, start without deliberating')}`)}
         <button class="btn" data-a="close" data-q="${esc(q)}">Close the day</button></div>`;
   }
 
@@ -300,8 +302,8 @@ function vProgress() {
       ${align.map(a => `<div class="al"><span>${a.g.icon} ${esc(a.g.name)}${a.i < 3 ? ' <em>priority</em>' : ''}</span><div class="bar"><i style="width:${a.n / 7 * 100}%"></i></div><b>${a.n}/7</b></div>`).join('')}
       <p class="small muted">${drift ? `You're drifting from ${drift.g.icon} ${esc(drift.g.name)}, one of your top priorities.` : 'Your actions match your top priorities.'}</p>
       <div class="rec"><div class="badge">One adjustment for next week</div><p>${esc(rec)}</p></div>
-      <label>My own note on the week</label>${ta('w:why', 'What helped, what got in the way', 2)}
-      <label>My adjustment, in my words</label>${ta('w:change', 'When, where, how much', 2)}</div>
+      ${claim('week-why', `<label>My own note on the week</label>${ta('w:why', 'What helped, what got in the way', 2)}`)}
+      ${claim('week-change', `<label>My adjustment, in my words</label>${ta('w:change', 'When, where, how much', 2)}`)}</div>
     <div class="card"><h2>Noticed patterns · 30 days</h2><p class="small muted">Awareness only. These don't affect anything else.</p>
       ${(() => { const c30 = patternCounts(k, 30); return S.patterns.map(p => `<div class="al"><span>${p.icon} ${esc(p.name)}</span><div class="bar soft"><i style="width:${Math.min(100, (c30[p.id] || 0) / 10 * 100)}%"></i></div><b>${c30[p.id] || 0}</b></div>`).join(''); })()}</div>
     ${reflections(k)}`;
@@ -331,9 +333,9 @@ function vIdeas() {
       : `<p class="muted">No active project. Promote one parked idea when you're ready, just one.</p>`}</div>
     <div class="card"><h2>💡 Park an idea</h2><textarea id="idea" rows="2" placeholder="What's the idea? Why does it excite you?"></textarea>
       <button class="btn ghost" data-a="idea-add">Park it</button></div>
-    ${S.ideas.length ? `<div class="card"><h2>Parked · ${S.ideas.length}</h2>${S.ideas.map((x, i) => { const age = daysBetween(x.d, dkey());
-      return `<div class="idea"><p>${esc(x.t)}</p><div class="row between"><span class="small dim">parked ${age ? age + ' day' + (age === 1 ? '' : 's') + ' ago' : 'today'}${age >= 7 ? ' · still exciting?' : ''}</span>
-        <span class="row"><button class="link" data-a="idea-del" data-i="${i}">Let go</button>${active ? '' : `<button class="link" data-a="idea-up" data-i="${i}">Make it the project</button>`}</span></div></div>`; }).join('')}
+    ${S.ideas.length ? `<div class="card claim" data-claim="ideas"><span class="ctag" aria-hidden="true"></span><h2>Parked · ${S.ideas.length}</h2>${S.ideas.map((x, i) => { const age = daysBetween(x.d, dkey());
+      return `<div class="idea"><p>${esc(x.t)}</p><div class="row between"><span class="small dim">parked ${age ? age + ' day' + (age === 1 ? '' : 's') + ' ago' : 'today'}${staleIdea(x) ? ' · still exciting?' : ''}</span>
+        <span class="row">${staleIdea(x) ? `<button class="link" data-a="idea-keep" data-i="${i}">Keep</button>` : ''}<button class="link" data-a="idea-del" data-i="${i}">Let go</button>${active ? '' : `<button class="link" data-a="idea-up" data-i="${i}">Make it the project</button>`}</span></div></div>`; }).join('')}
       ${active ? '<p class="small dim">Ideas can be promoted once the current project is complete.</p>' : ''}</div>` : ''}
     ${S.projects.length ? `<div class="card"><h2>Completed projects</h2>${S.projects.slice().reverse().map(p => `<div class="log">✓ ${esc(p.t)} <span class="dim">· ${esc(p.d)}</span></div>`).join('')}</div>` : ''}
     ${S.lettingGo ? `<p class="small dim center">${S.lettingGo} idea${S.lettingGo === 1 ? '' : 's'} let go. That's focus too.</p>` : ''}`;
@@ -346,11 +348,11 @@ function vCompass() {
       <button class="btn ghost sm" data-a="mv" data-l="${ns}" data-i="${i}" aria-label="Move up">↑</button><button class="btn danger sm" data-a="del" data-l="${ns}" data-i="${i}" aria-label="Delete">✕</button></div>${extra(x, i)}</div>`).join('');
   return `<h1>Compass</h1><p class="muted">Direction, priorities and the daily check-in, all editable.</p>
     <button class="btn ghost" data-a="reset">${S.onboarded ? 'Revisit the direction questions' : 'Set your direction'}</button>
-    <div class="card"><h2 style="color:var(--good)">Vision · how you win</h2>${ta('c:vision', 'The life you\'re building, and enjoying on the way', 4)}
-      <h2 style="color:#e59a9a;margin-top:16px">Anti-vision · what's at stake</h2>${ta('c:antiVision', 'The life you refuse to drift into', 4)}
-      <label>Identity</label>${inp('c:identity', 'I am the type of person who…')}
-      <label>1-year goal · the mission</label>${inp('c:yearGoal', 'One outcome that proves the old pattern is broken')}</div>
-    <div class="card"><h2>🎯 Current project</h2><p class="small muted">One at a time. New ideas wait in the parking lot.</p>${inp('c:month.title', 'What are you finishing?')}
+    <div class="card"><h2 style="color:var(--good)">Vision · how you win</h2>${claim('c-vision', ta('c:vision', 'The life you\'re building, and enjoying on the way', 4))}
+      <h2 style="color:#e59a9a;margin-top:16px">Anti-vision · what's at stake</h2>${claim('c-anti', ta('c:antiVision', 'The life you refuse to drift into', 4))}
+      ${claim('c-identity', `<label>Identity</label>${inp('c:identity', 'I am the type of person who…')}`)}
+      ${claim('c-year', `<label>1-year goal · the mission</label>${inp('c:yearGoal', 'One outcome that proves the old pattern is broken')}`)}</div>
+    <div class="card"><h2>🎯 Current project</h2><p class="small muted">One at a time. New ideas wait in the parking lot.</p>${claim('c-project', inp('c:month.title', 'What are you finishing?'))}
       <label>Deadline</label>${inp('c:month.due', '', 'date')}<label>Milestones</label>
       ${C.month.milestones.map((m, i) => `<div class="row" style="margin:6px 0"><button class="box ${m.done ? 'on' : ''}" data-a="ms" data-i="${i}">${m.done ? '✓' : ''}</button>
         <input type="text" data-bind="c:month.milestones.${i}.t" value="${esc(m.t)}"><button class="link" data-a="ms-del" data-i="${i}">✕</button></div>`).join('')}
@@ -390,6 +392,59 @@ function vReset() {
     <div class="row" style="margin-top:6px">${i ? '<button class="btn ghost" data-a="reset-back">Back</button>' : ''}<button class="btn" data-a="${last ? 'reset-done' : 'reset-next'}">${last ? 'Finish' : 'Next →'}</button></div></div>`;
 }
 
+/* ---------- claims: inputs waiting for you, like daily rewards spread across the tabs ---------- */
+const staleIdea = x => daysBetween(x.d, dkey()) >= 7 && x.kept !== weekKey();
+const TAB_NAMES = { today: 'Today', progress: 'Progress', ideas: 'Ideas', compass: 'Compass' };
+function claimList() {
+  const k = dkey(), d = peek(k) || blankDay(), C = S.compass, h = new Date().getHours(), dow = parse(k).getDay(), w = S.weeks[weekKey()] || {};
+  const has = v => !!String(v ?? '').trim(), rest = d.energy === 'rest';
+  const L = [{ id: 'energy', tab: 'today', icon: '🔋', label: 'Energy', done: !!d.energy, daily: true }];
+  if (!rest) L.push({ id: 'checkin', tab: 'today', icon: '✅', label: 'Check-in', done: !!d.energy && doneCount(d) >= target(d.energy), daily: true },
+    { id: 'output', tab: 'today', icon: '📦', label: 'Output', done: has(d.out), daily: true });
+  if ((h >= 17 || d.closed) && !rest) L.push({ id: 'reflect', tab: 'today', icon: '🌙', label: 'Reflect', done: has(d.ev.reflect) || d.closed, daily: true },
+    { id: 'tomorrow', tab: 'today', icon: '🌅', label: 'Tomorrow', done: has(d.ev.tomorrow) || d.closed, daily: true });
+  if (dow === 0 || dow >= 5) L.push({ id: 'week-why', tab: 'progress', icon: '🗓', label: 'Week note', done: has(w.why), daily: true },
+    { id: 'week-change', tab: 'progress', icon: '🧭', label: 'Adjustment', done: has(w.change), daily: true });
+  if (S.ideas.some(staleIdea)) L.push({ id: 'ideas', tab: 'ideas', icon: '💡', label: 'Keep or let go', done: false, daily: true });
+  [['c-vision', '🌄', 'Vision', C.vision], ['c-anti', '⚠️', 'Anti-vision', C.antiVision], ['c-identity', '🪪', 'Identity', C.identity],
+    ['c-year', '🎯', '1-year goal', C.yearGoal], ['c-project', '🧱', 'Project', C.month.title]]
+    .forEach(([id, icon, label, v]) => L.push({ id, tab: 'compass', icon, label, done: has(v) }));
+  return L;
+}
+let lastDone = null; const claimedNow = new Set();
+function untilMidnight() { const n = new Date(), m = new Date(n); m.setHours(24, 0, 0, 0); const mins = Math.ceil((m - n) / 6e4); return `${Math.floor(mins / 60)}h ${pad(mins % 60)}m`; }
+function claimBarHTML(list) {
+  const today = list.filter(c => c.tab === 'today'), got = today.filter(c => c.done).length, all = got === today.length;
+  const others = ['progress', 'ideas', 'compass'].map(t => [t, list.filter(c => c.tab === t && !c.done).length]).filter(([, n]) => n);
+  return `<div class="row between"><span class="badge">${all ? 'All of today\'s claims collected' : 'Today\'s claims'}</span><span class="small muted">${got}/${today.length}</span></div>
+    <div class="meter">${today.map(c => `<i class="${c.done ? 'on' : ''}"></i>`).join('')}</div>
+    ${all ? `<p class="small muted">✓ Nicely done. New claims in <span class="countdown">${untilMidnight()}</span>.</p>`
+      : `<div class="chips">${today.filter(c => !c.done).map(c => `<button class="chip glow" data-a="goto" data-id="${c.id}">${c.icon} ${esc(c.label)}</button>`).join('')}</div>`}
+    ${others.length ? `<div class="chips" style="margin-top:8px">${others.map(([t, n]) => `<button class="chip away" data-tab="${t}">+${n} waiting on ${TAB_NAMES[t]}</button>`).join('')}</div>` : ''}`;
+}
+function syncClaims() {
+  const list = claimList(), now = {};
+  for (const c of list) {
+    now[c.id] = c.done;
+    const el = document.querySelector(`[data-claim="${c.id}"]`); if (!el) continue;
+    const just = lastDone && lastDone[c.id] === false && c.done;
+    if (just) claimedNow.add(c.id);
+    el.classList.toggle('claimable', !c.done);
+    el.classList.toggle('claimed', c.done && (c.daily || claimedNow.has(c.id)));
+    if (just) celebrate(el);
+  }
+  document.querySelectorAll('[data-claim]').forEach(el => { if (!(el.dataset.claim in now)) el.classList.remove('claimable', 'claimed'); });
+  for (const t in TAB_NAMES) { const n = list.filter(c => c.tab === t && !c.done).length, b = $(`#tabs [data-tab=${t}]`); if (b) b.dataset.badge = n || ''; }
+  const bar = $('#claimbar'); if (bar) bar.innerHTML = claimBarHTML(list);
+  lastDone = now;
+}
+function celebrate(el) {
+  buzz(); el.classList.remove('burst'); void el.offsetWidth; el.classList.add('burst');
+  const fx = document.createElement('span'); fx.className = 'fx'; fx.setAttribute('aria-hidden', 'true');
+  fx.innerHTML = '<b>+1</b>' + [...Array(10)].map((_, i) => { const a = i / 10 * Math.PI * 2; return `<i style="--dx:${Math.round(Math.cos(a) * 46)}px;--dy:${Math.round(Math.sin(a) * 34)}px"></i>`; }).join('');
+  el.appendChild(fx); setTimeout(() => { fx.remove(); el.classList.remove('burst'); }, 1100);
+}
+
 /* ---------- render ---------- */
 function render() {
   $('#view').innerHTML = { today: vToday, progress: vProgress, ideas: vIdeas, compass: vCompass }[tab]();
@@ -397,6 +452,7 @@ function render() {
   // Animate rings from their previous value, so progress visibly fills.
   requestAnimationFrame(() => document.querySelectorAll('.ring[data-p]').forEach(r => { r.style.setProperty('--p', r.dataset.p); }));
   ringFrom = null; pop = null;
+  syncClaims();
 }
 function rerender(popId) { const r = $('.ring[data-p]'); ringFrom = r ? r.dataset.p : null; pop = popId; render(); }
 function openModal() { const m = $('#modal'); m.hidden = false; m.innerHTML = vReset(); m.scrollTop = 0; const f = m.querySelector('textarea,input'); if (f) f.focus(); }
@@ -459,6 +515,12 @@ const A = {
     catch (e) { if (e.name !== 'AbortError') { await navigator.clipboard?.writeText(lines).catch(() => {}); toast('Copied'); } }
   },
   'idea-add'() { const t = $('#idea').value.trim(); if (!t) return toast('Write the idea first'); S.ideas.unshift({ t, d: dkey() }); save(); render(); toast('Parked. It will keep.'); },
+  'idea-keep'(b) { S.ideas[b.dataset.i].kept = weekKey(); save(); render(); },
+  goto(b) {
+    const el = document.querySelector(`[data-claim="${b.dataset.id}"]`); if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+    const f = el.querySelector('input,textarea'); if (f) setTimeout(() => f.focus({ preventScroll: true }), 350);
+  },
   'idea-del'(b) { S.ideas.splice(b.dataset.i, 1); S.lettingGo++; save(); render(); },
   'idea-up'(b) {
     if (S.compass.month.title.trim()) return toast('Finish the current project first');
@@ -514,11 +576,14 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.dataset.rerender || e.target.type === 'date') render();
+  else if (e.target.dataset.bind && e.target.closest('[data-claim]')) syncClaims();
   if (e.target.id === 'imp' && e.target.files[0]) {
     e.target.files[0].text().then(t => { const s = JSON.parse(t); if (!s.v) throw 0; S = migrate(s); save(); render(); toast('Backup restored'); })
       .catch(() => toast('That file isn\'t a Levers backup'));
   }
 });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('input[type=text][data-bind]')) { e.preventDefault(); e.target.blur(); } });
+setInterval(() => document.querySelectorAll('.countdown').forEach(c => { c.textContent = untilMidnight(); }), 30000);
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (tab === 'today') render(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.activeElement?.dataset?.bind && $('#modal').hidden) render(); });
 
